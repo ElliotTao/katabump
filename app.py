@@ -684,6 +684,33 @@ def renew_server(sb):
     _submit_renew(sb)
     _check_renew_result(sb)
 
+def resolve_browser_proxy(environ=None):
+    """HTTP_PROXY 优先；配置了 NODE_LINK 时禁止初始化失败后静默直连。"""
+    env = os.environ if environ is None else environ
+    http_proxy = (env.get("HTTP_PROXY", "").strip()
+                  or env.get("http_proxy", "").strip())
+    node_link = env.get("NODE_LINK", "").strip()
+    legacy_proxy = env.get("PROXY_URL", "").strip()
+    if not http_proxy and not node_link and legacy_proxy:
+        if legacy_proxy.lower().startswith(("http://", "https://")):
+            http_proxy = legacy_proxy
+        else:
+            node_link = legacy_proxy
+    proxy_server = env.get("PROXY_SERVER", "").strip()
+    is_proxy = env.get("IS_PROXY", "false").strip().lower() == "true"
+
+    if http_proxy:
+        return http_proxy
+    if proxy_server:
+        return proxy_server
+    if is_proxy:
+        return "http://127.0.0.1:1081"
+    if node_link:
+        raise RuntimeError(
+            "已配置代理节点，但 sing-box 未成功启用。"
+            "请检查工作流的“设置代理”步骤；停止运行，避免使用直连。"
+        )
+    return None
 
 #  脚本执行入口 (可选代理)
 def main():
@@ -691,17 +718,19 @@ def main():
     print("   katabump 自动登录续期")
     print("#" * 25)
 
-    # 过盾代理配置: HTTP_PROXY(兼容旧版 secret) > PROXY_SERVER(本地) > sing-box 默认
-    IS_PROXY = os.environ.get("IS_PROXY", "false").lower() == "true"
-    http_proxy = (os.environ.get("HTTP_PROXY", "").strip()
-                  or os.environ.get("http_proxy", "").strip())
-    proxy_str = (os.environ.get("PROXY_SERVER", "").strip()
-                 or http_proxy
-                 or "http://127.0.0.1:1081")
+    try:
+        proxy_str = resolve_browser_proxy()
+    except RuntimeError as e:
+        print(f"❌ {e}")
+        raise SystemExit(1)
+        
     sb_kwargs = {"uc": True, "headless": False}
 
-    if IS_PROXY or http_proxy:
-        print(f"🔗 挂载代理: {proxy_str}")
+    if proxy_str:
+        # 代理地址可能包含账号密码，日志中隐藏认证信息。
+        proxy_for_log = ("***@" + proxy_str.rsplit("@", 1)[1]
+                         if "@" in proxy_str else proxy_str)
+        print(f"🔗 挂载代理: {proxy_for_log}")
         sb_kwargs["proxy"] = proxy_str
     else:
         print("🌐 未使用代理，直连访问")
